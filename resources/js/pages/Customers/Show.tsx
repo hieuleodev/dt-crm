@@ -58,7 +58,12 @@ interface Props extends PageProps {
     taskHistory: Paginated<CustomerTaskHistoryItem>;
     options: CustomerOptions;
     owners: OwnerOption[];
-    can: { update: boolean; delete: boolean; reassign: boolean };
+    can: {
+        update: boolean;
+        contribute: boolean;
+        delete: boolean;
+        reassign: boolean;
+    };
 }
 
 const FIELD_LABELS: Record<string, string> = {
@@ -698,9 +703,9 @@ export default function Show() {
                                 <CustomerNotes
                                     key={c.id}
                                     customerId={c.id}
-                                    currentUserId={auth.user!.id}
-                                    canCreate={can.update}
+                                    canCreate={can.contribute}
                                     canCreateReminder={auth.user?.role !== "sales"}
+                                    canAssign={auth.user?.role === "admin"}
                                     canViewTasks={canUseTasks}
                                 />
                             ),
@@ -715,7 +720,7 @@ export default function Show() {
                             label: `Người liên hệ (${activeContacts})`,
                             children: (
                                 <>
-                                    {can.update && (
+                                    {can.contribute && (
                                         <div className="crm-tab-toolbar">
                                             <Button
                                                 icon={<PlusOutlined />}

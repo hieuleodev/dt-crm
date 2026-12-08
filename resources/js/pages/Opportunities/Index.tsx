@@ -3,6 +3,7 @@ import { Head, Link, router, useForm, usePage } from "@inertiajs/react";
 import {
     Alert,
     App,
+    AutoComplete,
     Button,
     Card,
     Checkbox,
@@ -47,6 +48,17 @@ interface CustomerOption {
     name: string;
     phone: string | null;
     email: string | null;
+}
+
+interface CompanySuggestion {
+    value: number;
+    label: string;
+    details: {
+        contact_name: string;
+        company: string;
+        email: string;
+        phone: string;
+    };
 }
 
 interface Opportunity {
@@ -201,6 +213,54 @@ export default function Index({
     );
 
     const form = useForm<OpportunityForm>({ ...EMPTY_FORM });
+
+    const [companySuggestions, setCompanySuggestions] = useState<
+        CompanySuggestion[]
+    >([]);
+    const [companyLoading, setCompanyLoading] = useState(false);
+    const [companySearch, setCompanySearch] = useState<string | null>(null);
+
+    // Gợi ý doanh nghiệp có sẵn trong dữ liệu khách hàng khi người dùng gõ tên.
+    useEffect(() => {
+        if (!modalOpen || companySearch === null) return;
+
+        const controller = new AbortController();
+        setCompanyLoading(true);
+
+        const timer = window.setTimeout(async () => {
+            try {
+                const response = await fetch(
+                    `/opportunities/customer-options?q=${encodeURIComponent(companySearch.trim())}`,
+                    {
+                        signal: controller.signal,
+                        credentials: "same-origin",
+                        headers: { Accept: "application/json" },
+                    },
+                );
+                if (!response.ok) throw new Error("Customer lookup failed");
+
+                const { options }: { options: CompanySuggestion[] } =
+                    await response.json();
+                setCompanySuggestions(options);
+            } catch {
+                if (!controller.signal.aborted) setCompanySuggestions([]);
+            } finally {
+                if (!controller.signal.aborted) setCompanyLoading(false);
+            }
+        }, 250);
+
+        return () => {
+            window.clearTimeout(timer);
+            controller.abort();
+        };
+    }, [modalOpen, companySearch]);
+
+    useEffect(() => {
+        if (!modalOpen) {
+            setCompanySearch(null);
+            setCompanySuggestions([]);
+        }
+    }, [modalOpen]);
 
     useEffect(() => {
         setSearch(filters.q);
@@ -444,24 +504,44 @@ export default function Index({
         );
     }
 
-    function handleCustomerChange(customerId: number | null) {
-        const selectedCustomer = customers.find((c) => c.id === customerId);
+    function handleCompanyInput(company: string) {
+        setCompanySearch(company);
+
+        // Sửa tay tên khác với khách hàng đã chọn thì bỏ liên kết để lưu như doanh nghiệp mới.
+        form.setData((prev) => {
+            const linked = companySuggestions.find(
+                (option) => option.value === prev.customer_id,
+            );
+            const linkedName =
+                linked?.details.company ??
+                customers.find((c) => c.id === prev.customer_id)?.name;
+
+            return {
+                ...prev,
+                company,
+                customer_id:
+                    prev.customer_id && linkedName === company
+                        ? prev.customer_id
+                        : null,
+            };
+        });
+    }
+
+    function handleCompanySelect(customerId: number) {
+        const selected = companySuggestions.find(
+            (option) => option.value === customerId,
+        );
+        if (!selected) return;
+
+        const { details } = selected;
 
         form.setData((prev) => ({
             ...prev,
             customer_id: customerId,
-            company:
-                selectedCustomer && !prev.company
-                    ? selectedCustomer.name
-                    : prev.company,
-            phone:
-                selectedCustomer?.phone && !prev.phone
-                    ? selectedCustomer.phone
-                    : prev.phone,
-            email:
-                selectedCustomer?.email && !prev.email
-                    ? selectedCustomer.email
-                    : prev.email,
+            company: details.company,
+            contact_name: details.contact_name || prev.contact_name,
+            phone: details.phone || prev.phone,
+            email: details.email || prev.email,
         }));
     }
 
@@ -1511,44 +1591,46 @@ export default function Index({
                     </Form.Item>
 
                     <Row gutter={16}>
-                        <Col xs={24} sm={12}>
-                            <Form.Item
-                                {...field(
-                                    "customer_id",
-                                    "Liên kết Khách hàng có sẵn",
-                                )}
-                            >
-                                <Select
-                                    {...inputA11y("customer_id")}
-                                    allowClear
-                                    showSearch
-                                    optionFilterProp="label"
-                                    placeholder="Chọn khách hàng trong CRM (nếu có)"
-                                    value={form.data.customer_id ?? undefined}
-                                    options={customerOptions}
-                                    onChange={(value) =>
-                                        handleCustomerChange(value ?? null)
-                                    }
-                                />
-                            </Form.Item>
-                        </Col>
-
-                        <Col xs={24} sm={12}>
+                        <Col xs={24}>
                             <Form.Item
                                 {...field("company", "Tên doanh nghiệp")}
+                                extra={
+                                    form.data.customer_id
+                                        ? "Đã liên kết với khách hàng có sẵn — thông tin liên hệ được điền tự động, vẫn có thể sửa."
+                                        : "Gõ để tìm doanh nghiệp trong dữ liệu khách hàng, hoặc nhập thủ công nếu chưa có."
+                                }
                             >
-                                <Input
+                                <AutoComplete
                                     {...inputA11y("company")}
-                                    maxLength={180}
-                                    placeholder="Tên công ty / nhà máy"
                                     value={form.data.company}
-                                    onChange={(event) =>
-                                        form.setData(
-                                            "company",
-                                            event.target.value,
-                                        )
+                                    options={companySuggestions.map(
+                                        (option) => ({
+                                            value: String(option.value),
+                                            label: option.label,
+                                        }),
+                                    )}
+                                    onFocus={() => {
+                                        if (companySearch === null) {
+                                            setCompanySearch(form.data.company);
+                                        }
+                                    }}
+                                    onSearch={handleCompanyInput}
+                                    onSelect={(value: string) =>
+                                        handleCompanySelect(Number(value))
                                     }
-                                />
+                                    notFoundContent={
+                                        companyLoading
+                                            ? "Đang tìm..."
+                                            : companySearch
+                                              ? "Không có trong dữ liệu — sẽ lưu như doanh nghiệp mới"
+                                              : null
+                                    }
+                                >
+                                    <Input
+                                        maxLength={180}
+                                        placeholder="Tên công ty / nhà máy, mã KH hoặc mã số thuế"
+                                    />
+                                </AutoComplete>
                             </Form.Item>
                         </Col>
 

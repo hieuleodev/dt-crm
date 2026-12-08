@@ -3,13 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\Leads\SaveLeadRequest;
-use App\Models\Customer;
 use App\Models\Lead;
 use App\Models\SapoProduct;
 use App\Models\User;
+use App\Queries\Customer\CustomerOptionsQuery;
 use App\Services\Customer\SaveCustomerFromOpportunity;
 use App\Services\LeadProducts;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -118,44 +117,15 @@ class LeadController extends Controller
         ]);
     }
 
-    public function customerOptions(Request $request): JsonResponse
+    public function customerOptions(Request $request, CustomerOptionsQuery $customerOptions): JsonResponse
     {
         $user = $request->user();
         abort_unless($user->is_active && $user->isManager() && $user->canAccessWorkArea('customers'), 403);
 
         $validated = $request->validate(['q' => ['nullable', 'string', 'max:180']]);
-        $search = trim($validated['q'] ?? '');
-
-        $customers = Customer::query()
-            ->visibleTo($user)
-            ->when($search !== '', fn ($query) => $query->where(fn ($match) => $match
-                ->whereLike('name', "%{$search}%")
-                ->orWhereLike('code', "%{$search}%")))
-            ->with(['contacts' => fn (HasMany $contacts) => $contacts
-                ->select(['id', 'customer_id', 'full_name', 'email', 'phone'])
-                ->whereNull('left_at')
-                ->orderByDesc('is_primary')
-                ->orderBy('id')
-                ->limit(1)])
-            ->orderByDesc('id')
-            ->limit(20)
-            ->get(['id', 'code', 'name', 'email', 'phone']);
 
         return response()->json([
-            'options' => $customers->map(function (Customer $customer): array {
-                $contact = $customer->contacts->first();
-
-                return [
-                    'value' => $customer->id,
-                    'label' => "{$customer->code} · {$customer->name}",
-                    'details' => [
-                        'contact_name' => $contact?->full_name ?? '',
-                        'company' => $customer->name,
-                        'email' => $contact?->email ?: ($customer->email ?? ''),
-                        'phone' => $contact?->phone ?: ($customer->phone ?? ''),
-                    ],
-                ];
-            }),
+            'options' => $customerOptions->handle($user, $validated['q'] ?? ''),
         ]);
     }
 

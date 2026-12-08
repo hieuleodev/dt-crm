@@ -79,6 +79,7 @@ Route::middleware('auth')->group(function () {
 
     Route::middleware('work.permission:opportunities')->group(function () {
         Route::get('/opportunities', [OpportunityController::class, 'index'])->name('opportunities.index');
+        Route::get('/opportunities/customer-options', [OpportunityController::class, 'customerOptions'])->name('opportunities.customer-options');
         Route::post('/opportunities', [OpportunityController::class, 'store'])->name('opportunities.store');
         Route::put('/opportunities/{opportunity}', [OpportunityController::class, 'update'])->whereNumber('opportunity')->name('opportunities.update');
         Route::delete('/opportunities/{opportunity}', [OpportunityController::class, 'destroy'])->whereNumber('opportunity')->name('opportunities.destroy');

@@ -233,6 +233,94 @@ class CustomerTest extends TestCase
         $this->assertDatabaseCount('care_tasks', 0);
     }
 
+    public function test_sales_who_do_not_own_the_customer_can_add_notes_and_contacts(): void
+    {
+        $owner = $this->user(UserRole::Sales);
+        $otherSale = $this->user(UserRole::Sales);
+        $customer = $this->customer($owner);
+
+        $this->actingAs($otherSale)->post("/customers/{$customer->id}/notes", [
+            'request_id' => (string) Str::uuid(),
+            'body' => 'Ghi chú từ nhân viên khác.',
+            'create_reminder' => false,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->actingAs($otherSale)->post("/customers/{$customer->id}/contacts", [
+            'full_name' => 'Nguyễn Văn Liên Hệ',
+            'buying_role' => 'purchasing',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('customer_notes', ['customer_id' => $customer->id, 'created_by' => $otherSale->id]);
+        $this->assertDatabaseHas('contacts', ['customer_id' => $customer->id, 'full_name' => 'Nguyễn Văn Liên Hệ']);
+    }
+
+    public function test_only_admin_can_assign_staff_to_customer_notes(): void
+    {
+        $sale = $this->user(UserRole::Sales);
+        $manager = $this->user(UserRole::Manager);
+        $customer = $this->customer($sale);
+
+        foreach ([$sale, $manager] as $actor) {
+            $this->actingAs($actor)->post("/customers/{$customer->id}/notes", [
+                'request_id' => (string) Str::uuid(),
+                'body' => 'Phân công thử.',
+                'create_reminder' => false,
+                'assigned_to' => $sale->id,
+            ])->assertForbidden();
+        }
+
+        $this->assertDatabaseCount('customer_notes', 0);
+    }
+
+    public function test_admin_assigned_staff_receives_the_note_reminder(): void
+    {
+        $admin = $this->user(UserRole::Admin);
+        $owner = $this->user(UserRole::Sales);
+        $assignee = $this->user(UserRole::Sales);
+        $customer = $this->customer($owner);
+
+        $this->actingAs($admin)->post("/customers/{$customer->id}/notes", [
+            'request_id' => (string) Str::uuid(),
+            'body' => 'Gọi lại cho khách.',
+            'create_reminder' => true,
+            'reminder_title' => 'Gọi lại',
+            'reminder_due_at' => now('UTC')->addDay()->toIso8601String(),
+            'assigned_to' => $assignee->id,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('customer_notes', ['customer_id' => $customer->id, 'assigned_to' => $assignee->id]);
+        $this->assertDatabaseHas('care_tasks', ['customer_id' => $customer->id, 'assignee_id' => $assignee->id]);
+    }
+
+    public function test_manager_note_reminder_goes_to_customer_owner(): void
+    {
+        $manager = $this->user(UserRole::Manager);
+        $owner = $this->user(UserRole::Sales);
+        $customer = $this->customer($owner);
+
+        $this->actingAs($manager)->post("/customers/{$customer->id}/notes", [
+            'request_id' => (string) Str::uuid(),
+            'body' => 'Theo dõi báo giá.',
+            'create_reminder' => true,
+            'reminder_title' => 'Theo dõi',
+            'reminder_due_at' => now('UTC')->addDay()->toIso8601String(),
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('care_tasks', ['customer_id' => $customer->id, 'assignee_id' => $owner->id]);
+        $this->assertDatabaseHas('customer_notes', ['customer_id' => $customer->id, 'assigned_to' => null]);
+    }
+
+    public function test_sales_can_search_existing_companies_from_the_opportunity_form(): void
+    {
+        $sale = $this->user(UserRole::Sales);
+        $customer = $this->customer($this->user(UserRole::Sales), ['name' => 'Chi Nhánh Tập Đoàn Bưu Chính']);
+
+        $this->actingAs($sale)->getJson(route('opportunities.customer-options', ['q' => 'Bưu Chính']))
+            ->assertOk()
+            ->assertJsonPath('options.0.value', $customer->id)
+            ->assertJsonPath('options.0.details.company', 'Chi Nhánh Tập Đoàn Bưu Chính');
+    }
+
     public function test_manager_sees_everything(): void
     {
         $manager = $this->user(UserRole::Manager);

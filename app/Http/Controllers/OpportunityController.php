@@ -8,8 +8,10 @@ use App\Models\Customer;
 use App\Models\Lead;
 use App\Models\Task;
 use App\Models\User;
+use App\Queries\Customer\CustomerOptionsQuery;
 use App\Services\Customer\SaveCustomerFromOpportunity;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -186,6 +188,21 @@ class OpportunityController extends Controller
                 'statuses' => Task::STATUSES,
             ],
             'summary' => $summary,
+        ]);
+    }
+
+    /**
+     * Gợi ý doanh nghiệp có sẵn khi nhập "Tên doanh nghiệp" trong form cơ hội.
+     */
+    public function customerOptions(Request $request, CustomerOptionsQuery $customerOptions): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $user->is_active, 403);
+
+        $validated = $request->validate(['q' => ['nullable', 'string', 'max:180']]);
+
+        return response()->json([
+            'options' => $customerOptions->handle($user, $validated['q'] ?? ''),
         ]);
     }
 

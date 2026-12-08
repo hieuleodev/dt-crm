@@ -27,6 +27,14 @@ class CustomerPolicy
         return $user->is_active && ($user->isManager() || $customer->owner_id === $user->id);
     }
 
+    /**
+     * Mọi nhân sự đang hoạt động (kể cả nhân viên kinh doanh không phụ trách) được thêm ghi chú và người liên hệ.
+     */
+    public function contribute(User $user, Customer $customer): bool
+    {
+        return $user->is_active;
+    }
+
     public function delete(User $user, Customer $customer): bool
     {
         return $user->isManager();

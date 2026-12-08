@@ -244,6 +244,7 @@ class CustomerController extends Controller
             'owners' => $user->isManager() ? $this->owners() : [],
             'can' => [
                 'update' => $user->can('update', $customer),
+                'contribute' => $user->can('contribute', $customer),
                 'delete' => $user->can('delete', $customer),
                 'reassign' => $user->can('reassign', $customer),
             ],

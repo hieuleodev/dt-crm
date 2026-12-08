@@ -29,6 +29,7 @@ interface NoteItem {
     body: string;
     created_at: string;
     author: string;
+    assigned_to: string | null;
     task: {
         id: number;
         title: string;
@@ -54,14 +55,15 @@ interface NoteForm {
     create_reminder: boolean;
     reminder_title: string;
     reminder_due_at: string;
-    assignee_id: number;
+    assigned_to: number | null;
 }
 
 interface Props {
     customerId: number;
-    currentUserId: number;
     canCreate: boolean;
     canCreateReminder: boolean;
+    /** Chỉ Quản trị được phân công nhân viên thực hiện ghi chú. */
+    canAssign: boolean;
     /** Quyền hiển thị chi tiết nhiệm vụ đi kèm ghi chú. */
     canViewTasks: boolean;
 }
@@ -71,9 +73,9 @@ const formatTime = (value: string) =>
 
 export default function CustomerNotes({
     customerId,
-    currentUserId,
     canCreate,
     canCreateReminder,
+    canAssign,
     canViewTasks,
 }: Props) {
     const [page, setPage] = useState(1);
@@ -92,7 +94,7 @@ export default function CustomerNotes({
         create_reminder: false,
         reminder_title: "Nhắc chăm sóc khách hàng",
         reminder_due_at: "",
-        assignee_id: currentUserId,
+        assigned_to: null,
     });
 
     useEffect(() => {
@@ -153,7 +155,7 @@ export default function CustomerNotes({
                     create_reminder: false,
                     reminder_title: "Nhắc chăm sóc khách hàng",
                     reminder_due_at: "",
-                    assignee_id: currentUserId,
+                    assigned_to: null,
                 });
 
                 form.clearErrors();
@@ -250,8 +252,48 @@ export default function CustomerNotes({
                         />
                     </Form.Item>
 
+                    {canAssign && (
+                        <Form.Item
+                            label="Phân công nhân viên thực hiện (nếu có)"
+                            validateStatus={
+                                form.errors.assigned_to ? "error" : undefined
+                            }
+                            help={form.errors.assigned_to}
+                        >
+                            <Select
+                                aria-label="Phân công nhân viên thực hiện"
+                                allowClear
+                                showSearch
+                                optionFilterProp="label"
+                                placeholder="Không phân công"
+                                value={form.data.assigned_to ?? undefined}
+                                options={(response?.assignees ?? []).map(
+                                    (user) => ({
+                                        value: user.id,
+                                        label: user.name,
+                                    }),
+                                )}
+                                onChange={(value) =>
+                                    form.setData("assigned_to", value ?? null)
+                                }
+                            />
+                        </Form.Item>
+                    )}
+
+                    {!canAssign && form.errors.assigned_to && (
+                        <Alert
+                            type="error"
+                            showIcon
+                            title={form.errors.assigned_to}
+                            role="alert"
+                        />
+                    )}
+
                     {canCreateReminder && (
-                        <Form.Item label="Tạo nhiệm vụ nhắc việc">
+                        <Form.Item
+                            label="Tạo nhiệm vụ nhắc việc"
+                            extra="Nhắc việc giao cho nhân viên được phân công; nếu không phân công sẽ giao cho người phụ trách khách hàng."
+                        >
                             <Switch
                                 checked={form.data.create_reminder}
                                 checkedChildren="Có"
@@ -322,32 +364,6 @@ export default function CustomerNotes({
                                 />
                             </Form.Item>
 
-                            <Form.Item
-                                label="Người thực hiện"
-                                required
-                                validateStatus={
-                                    form.errors.assignee_id
-                                        ? "error"
-                                        : undefined
-                                }
-                                help={form.errors.assignee_id}
-                            >
-                                <Select
-                                    aria-label="Người thực hiện"
-                                    showSearch
-                                    optionFilterProp="label"
-                                    value={form.data.assignee_id}
-                                    options={(response?.assignees ?? []).map(
-                                        (user) => ({
-                                            value: user.id,
-                                            label: user.name,
-                                        }),
-                                    )}
-                                    onChange={(value) =>
-                                        form.setData("assignee_id", value)
-                                    }
-                                />
-                            </Form.Item>
                         </div>
                     )}
 
@@ -387,6 +403,12 @@ export default function CustomerNotes({
                             <article className="crm-customer-notes__item">
                                 <header className="crm-customer-notes__meta">
                                     <strong>{note.author}</strong>
+
+                                    {note.assigned_to && (
+                                        <Tag color="blue">
+                                            Phân công: {note.assigned_to}
+                                        </Tag>
+                                    )}
 
                                     <time dateTime={note.created_at}>
                                         {formatTime(note.created_at)}

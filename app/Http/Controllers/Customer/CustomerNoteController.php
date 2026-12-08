@@ -15,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class CustomerNoteController extends Controller
 {
@@ -33,7 +34,7 @@ class CustomerNoteController extends Controller
 
         $notesQuery = CustomerNote::query()
             ->where('customer_id', $customer->id)
-            ->with('author:id,name,deleted_at');
+            ->with(['author:id,name,deleted_at', 'assignedUser:id,name,deleted_at']);
 
         // Ghi chú vẫn tải được riêng. Chi tiết nhắc việc chỉ đi kèm khi có quyền vào phân hệ Nhiệm vụ.
         if ($user->canAccessWorkArea('tasks')) {
@@ -59,6 +60,8 @@ class CustomerNoteController extends Controller
                 'author' => $note->author?->name
                     ?? 'Không có thông tin người tạo',
 
+                'assigned_to' => $note->assignedUser?->name,
+
                 'task' => $user->canAccessWorkArea('tasks') && $note->task ? [
                     'id' => $note->task->id,
                     'title' => $note->task->title,
@@ -78,15 +81,14 @@ class CustomerNoteController extends Controller
                 ] : null,
             ]);
 
-        // Khi khách hàng đã có người phụ trách, danh sách nhận nhắc việc chỉ xét người đó.
-        $assignees = $user->isManager()
+        // Chỉ Quản trị được phân công nhân viên cho ghi chú nên chỉ trả danh sách cho vai trò này.
+        $assignees = $user->isAdmin()
             ? User::query()
                 ->where('is_active', true)
                 ->where('role', UserRole::Sales->value)
-                ->when($customer->owner_id, fn ($query, $ownerId) => $query->whereKey($ownerId))
                 ->orderBy('name')
                 ->get(['id', 'name'])
-            : [$user->only('id', 'name')];
+            : [];
 
         return response()->json([
             'notes' => $notes,
@@ -102,7 +104,7 @@ class CustomerNoteController extends Controller
         $user = $request->user();
 
         abort_unless($user && $user->is_active, 403);
-        Gate::authorize('update', $customer);
+        Gate::authorize('contribute', $customer);
 
         $request->merge([
             'body' => is_string($request->input('body'))
@@ -114,6 +116,9 @@ class CustomerNoteController extends Controller
 
         // Sales vẫn được ghi chú nhưng chỉ quản lý mới được tạo nhiệm vụ nhắc việc.
         abort_unless(! $createReminder || $user->isManager(), 403);
+
+        // Chỉ Quản trị được phân công nhân viên thực hiện ghi chú.
+        abort_unless(! $request->filled('assigned_to') || $user->isAdmin(), 403);
 
         $data = $request->validate([
             'request_id' => ['required', 'uuid'],
@@ -135,9 +140,8 @@ class CustomerNoteController extends Controller
                 'regex:/T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$/',
             ],
 
-            'assignee_id' => [
-                Rule::excludeIf(! $createReminder),
-                'required',
+            'assigned_to' => [
+                'nullable',
                 'integer',
                 Rule::exists('users', 'id')
                     ->where('is_active', true)
@@ -150,8 +154,29 @@ class CustomerNoteController extends Controller
             'reminder_due_at.required' => 'Vui lòng chọn thời gian nhắc.',
             'reminder_due_at.after' => 'Thời gian nhắc phải ở tương lai.',
             'reminder_due_at.regex' => 'Thời gian nhắc không đúng định dạng.',
-            'assignee_id.required' => 'Vui lòng chọn người thực hiện.',
+            'assigned_to.exists' => 'Chỉ có thể phân công cho nhân viên kinh doanh đang hoạt động.',
         ]);
+
+        $assignedTo = isset($data['assigned_to']) ? (int) $data['assigned_to'] : null;
+
+        // Nhắc việc giao cho nhân viên được phân công; nếu không có thì giao cho người phụ trách khách hàng.
+        $reminderAssigneeId = null;
+
+        if ($createReminder) {
+            $reminderAssigneeId = $assignedTo ?? User::query()
+                ->whereKey($customer->owner_id)
+                ->where('is_active', true)
+                ->where('role', UserRole::Sales->value)
+                ->value('id');
+
+            if (! $reminderAssigneeId) {
+                throw ValidationException::withMessages([
+                    'assigned_to' => $user->isAdmin()
+                        ? 'Khách hàng chưa có nhân viên kinh doanh phụ trách. Vui lòng phân công nhân viên để tạo nhắc việc.'
+                        : 'Khách hàng chưa có nhân viên kinh doanh phụ trách. Cần Quản trị phân công nhân viên để tạo nhắc việc.',
+                ]);
+            }
+        }
 
         DB::transaction(function () use (
             $customer,
@@ -159,12 +184,14 @@ class CustomerNoteController extends Controller
             $data,
             $createReminder,
             $saveTask,
+            $assignedTo,
+            $reminderAssigneeId,
         ) {
             $lockedCustomer = Customer::query()
                 ->lockForUpdate()
                 ->findOrFail($customer->id);
 
-            Gate::authorize('update', $lockedCustomer);
+            Gate::authorize('contribute', $lockedCustomer);
 
             $existing = CustomerNote::query()
                 ->where('customer_id', $lockedCustomer->id)
@@ -185,7 +212,7 @@ class CustomerNoteController extends Controller
                     'description' => $data['body'],
                     'type' => 'follow_up',
                     'priority' => 'normal',
-                    'assignee_id' => $data['assignee_id'],
+                    'assignee_id' => $reminderAssigneeId,
                     'reference' => "customer:{$lockedCustomer->id}",
                     'due_at' => $data['reminder_due_at'],
                 ], $user);
@@ -197,6 +224,7 @@ class CustomerNoteController extends Controller
                 'body' => $data['body'],
                 'task_id' => $task?->id,
                 'request_id' => $data['request_id'],
+                'assigned_to' => $assignedTo,
             ]);
         });
 

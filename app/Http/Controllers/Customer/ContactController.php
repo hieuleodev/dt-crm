@@ -15,7 +15,7 @@ class ContactController extends Controller
 {
     public function store(ContactRequest $request, Customer $customer): RedirectResponse
     {
-        Gate::authorize('update', $customer);
+        Gate::authorize('contribute', $customer);
         $this->save($customer, new Contact, $request->validated());
 
         return back()->with('success', 'Đã thêm người liên hệ.');

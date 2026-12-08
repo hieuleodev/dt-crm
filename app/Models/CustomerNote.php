@@ -16,6 +16,7 @@ class CustomerNote extends Model
         'body',
         'task_id',
         'request_id',
+        'assigned_to',
     ];
 
     public function customer(): BelongsTo
@@ -26,6 +27,12 @@ class CustomerNote extends Model
     public function author(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by')
+            ->withTrashed();
+    }
+
+    public function assignedUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'assigned_to')
             ->withTrashed();
     }
 
